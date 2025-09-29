@@ -1,0 +1,107 @@
+package controller
+
+import (
+	"github.com/gin-gonic/gin"
+	"github.com/test/blogs/models"
+	"github.com/test/blogs/services"
+	"net/http"
+	"strings"
+)
+
+type UserController struct {
+}
+
+func UserControllerInit(r *gin.Engine) {
+	v1 := r.Group("user")
+	{
+		v1.POST("/register", Register)
+		v1.POST("/login", Login)
+		v1.GET("/logout", AuthMiddleware(), Logout)
+		v1.GET("/getUserInfo", AuthMiddleware(), GetUserInfo)
+	}
+}
+
+func Register(c *gin.Context) {
+	var user models.User
+	if err := c.ShouldBindJSON(&user); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	ok, msg := services.UserService{}.Register(user)
+	if ok {
+		c.JSON(http.StatusOK, gin.H{"message": "User registered successfully"})
+	} else {
+		c.JSON(http.StatusInternalServerError, gin.H{"message": msg})
+	}
+}
+
+func Login(c *gin.Context) {
+	var user models.User
+	if err := c.ShouldBindJSON(&user); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	ok, msg := services.UserService{}.Login(user.Username, user.Password)
+	if ok {
+		c.JSON(http.StatusOK, gin.H{
+			"message": "Login successfully",
+			"token":   msg,
+		})
+	} else {
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"message": msg,
+		})
+	}
+}
+
+func AuthMiddleware() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		// 获取token
+		token := c.GetHeader("Authorization")
+		if token == "" {
+			c.JSON(http.StatusUnauthorized, gin.H{"message": "Unauthorized"})
+			c.Abort()
+			return
+		}
+		token = strings.TrimPrefix(token, "Bearer ")
+		// 解析token
+		ok, user := services.UserService{}.ParseToken(token)
+		if !ok {
+			c.JSON(http.StatusUnauthorized, gin.H{"message": "Invalid token"})
+			c.Abort()
+		}
+		// 将解析出的用户信息存入上下文，供后续处理使用
+		c.Set("userId", user.ID)
+		c.Set("username", user.Username)
+		c.Set("email", user.Email)
+		c.Set("token", token)
+		c.Next()
+	}
+}
+
+func GetUserInfo(c *gin.Context) {
+	userId, _ := c.Get("userId")
+	username, _ := c.Get("username")
+	email, _ := c.Get("email")
+
+	c.JSON(http.StatusOK, gin.H{
+		"message":  "Get user info successfully",
+		"userId":   userId,
+		"username": username,
+		"email":    email,
+	})
+}
+func Logout(c *gin.Context) {
+	//删除 token
+	token := c.GetString("token")
+	ok, err := services.UserService{}.Logout(token)
+	if ok {
+		c.JSON(http.StatusOK, gin.H{
+			"message": "Logout successfully",
+		})
+	} else {
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"message": err.Error(),
+		})
+	}
+}
